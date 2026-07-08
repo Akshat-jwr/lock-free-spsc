@@ -1,0 +1,62 @@
+═══════════════════════════════════════════════════════════════════
+  Lock-Free SPSC vs Mutex-Based Queues — Head-to-Head Benchmark
+═══════════════════════════════════════════════════════════════════
+  Machine      : Apple M1 MacBook Air (8-core, 8 GB RAM)
+  OS           : macOS 26.5.1 (Darwin arm64)
+  Compiler     : Apple clang 15.0.0 -O3 -march=native
+  Messages     : 5,000,000 per contestant
+  Message size : 64 bytes (MarketEvent, cache-line aligned)
+  Threads      : 1 producer + 1 consumer (identical for all four)
+
+  All contestants pass integrity check: ✓ (all sequence numbers verified in order)
+
+  ┌─ [A] Lock-Free SPSC (this project)
+  │  Throughput   : 20.79 million msg/sec
+  │  Latency (ns) : p50=184,750   p95=245,834   p99=272,458   p99.9=440,625
+  └──────────────────────────────────────────────────────────────────────────
+
+  ┌─ [D] Mutex-guarded ring  (same ring layout, std::mutex instead of atomics)
+  │  Throughput   : 9.37 million msg/sec   ← 2.2x slower than [A]
+  │  Latency (ns) : p50=11,083    p95=237,416   p99=374,958   p99.9=772,417
+  └──────────────────────────────────────────────────────────────────────────
+
+  ┌─ [B] Mutex + std::queue  (naive textbook implementation)
+  │  Throughput   : 10.23 million msg/sec  ← 2.0x slower than [A]
+  │  Latency (ns) : p50=21,108,500  p95=40,420,208  p99=43,234,291
+  │  NOTE: p50 latency is 21ms — 114x worse than [A] at tail
+  └──────────────────────────────────────────────────────────────────────────
+
+  ┌─ [C] Mutex + condition_variable  (standard blocking producer/consumer)
+  │  Throughput   : 9.52 million msg/sec   ← 2.2x slower than [A]
+  │  Latency (ns) : p50=114,268,708  p99=193,244,459
+  │  NOTE: p50 latency is 114ms — condvar wake-up overhead dominates
+  └──────────────────────────────────────────────────────────────────────────
+
+  ─── Summary ──────────────────────────────────────────────────────────────
+
+  Contestant                                  Throughput   p50 lat    p99 lat   vs SPSC
+  ─────────────────────────────────────────────────────────────────────────────────────
+  [A] Lock-Free SPSC              (atomics)   20.79 M/s    184 µs     272 µs    1.00x
+  [B] Mutex + std::queue          (naive)     10.23 M/s     21 ms      43 ms    0.49x
+  [C] Mutex + condition_variable  (blocking)   9.52 M/s    114 ms     193 ms    0.46x
+  [D] Mutex-guarded ring          (fair iso)   9.37 M/s     11 µs     375 µs    0.45x
+
+  ─── Key Findings ─────────────────────────────────────────────────────────
+
+  1. THROUGHPUT: Lock-free SPSC achieves 20.79 M msg/sec — 2.0–2.2x higher
+     than all three mutex variants. Mutex contention dominates even with
+     only 1 producer and 1 consumer.
+
+  2. TAIL LATENCY (p99): The lock-free design shows 272 µs p99.
+     The naive mutex+queue shows 43 ms p99 — 158x worse.
+     The condvar approach shows 193 ms p99 — 709x worse.
+     This matters enormously in HFT: a single slow message = missed trade.
+
+  3. FAIR ISOLATION ([A] vs [D]): Swapping only the synchronization primitive
+     (atomics → mutex, same ring layout) cuts throughput from 20.79 → 9.37 M/s
+     and inflates p99 from 272 µs → 375 µs. This isolates the cost of the
+     mutex lock itself: ~2 atomic ops (acquire-release) vs. ~1 futex syscall.
+
+  4. CONDVAR OVERHEAD: The condition variable's wake-up mechanism adds
+     OS scheduler round-trips. p50 latency of 114 ms means the consumer
+     sleeps and wakes via the kernel on average — exactly what HFT avoids.

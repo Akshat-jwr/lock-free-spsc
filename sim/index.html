@@ -1,0 +1,1589 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lock-Free SPSC Ring Buffer — HFT Simulation</title>
+  <meta name="description" content="Interactive visualization of a Lock-Free Single-Producer Single-Consumer IPC Ring Buffer. Demonstrates acquire-release memory ordering and cache-line false sharing." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+
+  <style>
+    /* ── CSS Variables ────────────────────────────────────────────────── */
+    :root {
+      --bg-0: #04080f;
+      --bg-1: #080f1e;
+      --bg-2: #0d1526;
+      --bg-card: #111c30;
+      --bg-card-2: #162035;
+      --border: #1e3050;
+      --border-glow: #2a4a7f;
+
+      --write:  #00f5d4;
+      --read:   #f72585;
+      --data:   #b48cff;
+      --warn:   #ffd60a;
+      --ok:     #06d6a0;
+      --dim:    #8899aa;
+
+      --glow-write: 0 0 24px #00f5d455, 0 0 4px #00f5d4;
+      --glow-read:  0 0 24px #f7258555, 0 0 4px #f72585;
+      --glow-data:  0 0 24px #b48cff44, 0 0 4px #b48cff;
+
+      --font-code: 'JetBrains Mono', 'Fira Code', monospace;
+      --font-ui:   'Inter', system-ui, sans-serif;
+    }
+
+    /* ── Reset ────────────────────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html { font-size: 14px; scroll-behavior: smooth; }
+    body {
+      font-family: var(--font-ui);
+      background: var(--bg-0);
+      color: #c8d8ec;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* ── Scrollbar ────────────────────────────────────────────────────── */
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: var(--bg-1); }
+    ::-webkit-scrollbar-thumb { background: var(--border-glow); border-radius: 3px; }
+
+    /* ── Header ───────────────────────────────────────────────────────── */
+    header {
+      background: linear-gradient(135deg, #050c1a 0%, #0a1428 50%, #050c1a 100%);
+      border-bottom: 1px solid var(--border);
+      padding: 20px 32px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      backdrop-filter: blur(12px);
+    }
+    .header-left h1 {
+      font-family: var(--font-code);
+      font-size: 1.05rem;
+      font-weight: 700;
+      color: var(--write);
+      letter-spacing: 0.08em;
+      text-shadow: var(--glow-write);
+    }
+    .header-left p {
+      font-size: 0.72rem;
+      color: var(--dim);
+      margin-top: 2px;
+      letter-spacing: 0.06em;
+    }
+    .header-right {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+    .status-dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: var(--ok);
+      box-shadow: 0 0 8px var(--ok);
+      animation: pulse-dot 2s ease-in-out infinite;
+    }
+    @keyframes pulse-dot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.5; transform: scale(0.8); }
+    }
+    .status-text {
+      font-family: var(--font-code);
+      font-size: 0.72rem;
+      color: var(--ok);
+    }
+
+    /* ── Tab navigation ───────────────────────────────────────────────── */
+    nav {
+      display: flex;
+      background: var(--bg-1);
+      border-bottom: 1px solid var(--border);
+      padding: 0 32px;
+    }
+    .tab-btn {
+      font-family: var(--font-code);
+      font-size: 0.75rem;
+      letter-spacing: 0.05em;
+      color: var(--dim);
+      background: none;
+      border: none;
+      border-bottom: 2px solid transparent;
+      padding: 12px 20px;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+    .tab-btn:hover { color: #c8d8ec; }
+    .tab-btn.active {
+      color: var(--write);
+      border-bottom-color: var(--write);
+      text-shadow: 0 0 12px var(--write);
+    }
+    .tab-btn span.badge {
+      display: inline-block;
+      background: var(--border);
+      border-radius: 3px;
+      padding: 1px 5px;
+      font-size: 0.65rem;
+      margin-left: 6px;
+      color: var(--dim);
+    }
+
+    /* ── Main layout ──────────────────────────────────────────────────── */
+    .tab-content { display: none; padding: 24px 32px; }
+    .tab-content.active { display: block; }
+
+    /* ── Cards ────────────────────────────────────────────────────────── */
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 20px;
+    }
+    .card-title {
+      font-family: var(--font-code);
+      font-size: 0.7rem;
+      letter-spacing: 0.1em;
+      color: var(--dim);
+      text-transform: uppercase;
+      margin-bottom: 16px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .card-title::before {
+      content: '';
+      width: 3px;
+      height: 12px;
+      background: var(--write);
+      border-radius: 2px;
+      box-shadow: 0 0 6px var(--write);
+    }
+
+    /* ── Tab 1: Ring Buffer ───────────────────────────────────────────── */
+    #tab-ring .layout {
+      display: grid;
+      grid-template-columns: 280px 1fr 260px;
+      gap: 20px;
+      align-items: start;
+    }
+
+    /* Controls card */
+    .controls-grid {
+      display: grid;
+      gap: 14px;
+    }
+    .control-group label {
+      display: block;
+      font-size: 0.7rem;
+      color: var(--dim);
+      letter-spacing: 0.06em;
+      margin-bottom: 6px;
+    }
+    .control-group label span {
+      float: right;
+      color: var(--write);
+      font-family: var(--font-code);
+    }
+    input[type=range] {
+      width: 100%;
+      appearance: none;
+      height: 4px;
+      background: var(--bg-2);
+      border-radius: 2px;
+      outline: none;
+    }
+    input[type=range]::-webkit-slider-thumb {
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      background: var(--write);
+      border-radius: 50%;
+      cursor: pointer;
+      box-shadow: 0 0 8px var(--write);
+    }
+    .btn-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .btn {
+      font-family: var(--font-code);
+      font-size: 0.72rem;
+      padding: 8px 14px;
+      border-radius: 6px;
+      border: 1px solid;
+      cursor: pointer;
+      transition: all 0.18s ease;
+      letter-spacing: 0.03em;
+    }
+    .btn-write {
+      color: var(--write);
+      border-color: var(--write);
+      background: #00f5d410;
+    }
+    .btn-write:hover {
+      background: #00f5d422;
+      box-shadow: var(--glow-write);
+    }
+    .btn-read {
+      color: var(--read);
+      border-color: var(--read);
+      background: #f7258510;
+    }
+    .btn-read:hover {
+      background: #f7258522;
+      box-shadow: var(--glow-read);
+    }
+    .btn-neutral {
+      color: var(--dim);
+      border-color: var(--border);
+      background: transparent;
+    }
+    .btn-neutral:hover {
+      color: #c8d8ec;
+      border-color: var(--border-glow);
+    }
+    .btn-auto {
+      color: var(--ok);
+      border-color: var(--ok);
+      background: #06d6a010;
+      flex: 1;
+    }
+    .btn-auto:hover { background: #06d6a022; }
+    .btn-auto.running {
+      color: var(--warn);
+      border-color: var(--warn);
+      background: #ffd60a10;
+    }
+
+    /* Canvas area */
+    .canvas-wrap {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 10px;
+    }
+    canvas#ring-canvas {
+      border-radius: 8px;
+    }
+
+    /* Stats card */
+    .stats-grid {
+      display: grid;
+      gap: 12px;
+    }
+    .stat-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+    }
+    .stat-row:last-child { border-bottom: none; padding-bottom: 0; }
+    .stat-label {
+      font-size: 0.72rem;
+      color: var(--dim);
+      letter-spacing: 0.04em;
+    }
+    .stat-value {
+      font-family: var(--font-code);
+      font-size: 0.85rem;
+      color: var(--write);
+    }
+    .stat-value.read-color { color: var(--read); }
+    .stat-value.ok-color   { color: var(--ok); }
+    .stat-value.warn-color { color: var(--warn); }
+
+    /* Fill bar */
+    .fill-bar-wrap {
+      background: var(--bg-2);
+      border-radius: 4px;
+      height: 8px;
+      overflow: hidden;
+      margin-top: 4px;
+    }
+    .fill-bar-inner {
+      height: 100%;
+      border-radius: 4px;
+      background: linear-gradient(90deg, var(--write), var(--data));
+      transition: width 0.15s ease;
+      box-shadow: 0 0 8px var(--write);
+    }
+
+    /* Event log */
+    .event-log {
+      background: var(--bg-0);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      height: 120px;
+      overflow-y: auto;
+      padding: 8px;
+      font-family: var(--font-code);
+      font-size: 0.65rem;
+    }
+    .log-entry { padding: 1px 0; }
+    .log-push  { color: var(--write); }
+    .log-pop   { color: var(--read); }
+    .log-full  { color: var(--warn); }
+    .log-empty { color: var(--dim); }
+
+    /* ── Tab 2: Cache Lines ───────────────────────────────────────────── */
+    #tab-cache .layout {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+    }
+    .mem-grid {
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      gap: 3px;
+      margin-top: 12px;
+    }
+    .mem-cell {
+      height: 28px;
+      border-radius: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--font-code);
+      font-size: 0.55rem;
+      font-weight: 600;
+      transition: all 0.3s ease;
+      cursor: default;
+      border: 1px solid transparent;
+      position: relative;
+    }
+    .mem-cell.slots-data { background: #162035; color: var(--dim); border-color: var(--border); }
+    .mem-cell.write-idx  {
+      background: #00f5d420;
+      color: var(--write);
+      border-color: var(--write);
+      box-shadow: 0 0 8px #00f5d440;
+    }
+    .mem-cell.read-idx {
+      background: #f7258520;
+      color: var(--read);
+      border-color: var(--read);
+      box-shadow: 0 0 8px #f7258540;
+    }
+    .mem-cell.padding-byte { background: #1c2a3a; color: #2a4060; border-color: #1e2d40; }
+    .mem-cell.false-share-bad {
+      animation: false-share-flash 1s ease-in-out infinite;
+    }
+    @keyframes false-share-flash {
+      0%, 100% { box-shadow: 0 0 4px var(--warn); border-color: var(--warn); }
+      50% { box-shadow: 0 0 16px var(--warn), 0 0 4px var(--warn); }
+    }
+    .cache-line-label {
+      font-family: var(--font-code);
+      font-size: 0.62rem;
+      color: var(--dim);
+      margin-top: 8px;
+      padding: 4px 8px;
+      background: var(--bg-2);
+      border-radius: 4px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .cl-dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .ping-pong-viz {
+      margin-top: 16px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    .core-box {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      text-align: center;
+    }
+    .core-box.active-write { border-color: var(--write); box-shadow: inset 0 0 20px #00f5d415; }
+    .core-box.active-read  { border-color: var(--read);  box-shadow: inset 0 0 20px #f7258515; }
+    .core-label {
+      font-family: var(--font-code);
+      font-size: 0.65rem;
+      color: var(--dim);
+      margin-bottom: 6px;
+    }
+    .core-cache-state {
+      font-family: var(--font-code);
+      font-size: 0.75rem;
+      font-weight: 700;
+    }
+    .cache-hit  { color: var(--ok); }
+    .cache-miss { color: var(--warn); }
+    .cache-inval{ color: var(--read); }
+    .impact-bar {
+      margin-top: 16px;
+    }
+    .impact-label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.7rem;
+      color: var(--dim);
+      margin-bottom: 6px;
+    }
+    .impact-track {
+      height: 10px;
+      background: var(--bg-2);
+      border-radius: 5px;
+      overflow: hidden;
+    }
+    .impact-fill {
+      height: 100%;
+      border-radius: 5px;
+      transition: width 0.4s ease;
+    }
+
+    /* ── Tab 3: Memory Ordering ───────────────────────────────────────── */
+    #tab-ordering .layout {
+      display: grid;
+      grid-template-columns: 220px 1fr;
+      gap: 20px;
+    }
+    .ordering-mode-btn {
+      display: block;
+      width: 100%;
+      font-family: var(--font-code);
+      font-size: 0.72rem;
+      padding: 10px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--dim);
+      cursor: pointer;
+      text-align: left;
+      margin-bottom: 8px;
+      transition: all 0.2s ease;
+      letter-spacing: 0.03em;
+    }
+    .ordering-mode-btn:hover { border-color: var(--border-glow); color: #c8d8ec; }
+    .ordering-mode-btn.active-mode {
+      border-color: var(--write);
+      color: var(--write);
+      background: #00f5d410;
+      box-shadow: 0 0 12px #00f5d420;
+    }
+    .ordering-mode-btn.danger-mode.active-mode {
+      border-color: var(--read);
+      color: var(--read);
+      background: #f7258510;
+      box-shadow: 0 0 12px #f7258520;
+    }
+    .timeline-wrap {
+      position: relative;
+      padding: 20px 0;
+    }
+    .timeline {
+      display: grid;
+      grid-template-rows: auto 60px auto;
+      gap: 0;
+    }
+    .timeline-actor {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 8px;
+    }
+    .actor-label {
+      width: 80px;
+      font-family: var(--font-code);
+      font-size: 0.68rem;
+      text-align: right;
+      flex-shrink: 0;
+    }
+    .actor-label.producer { color: var(--write); }
+    .actor-label.consumer { color: var(--read); }
+    .timeline-track {
+      position: relative;
+      height: 2px;
+      flex: 1;
+      border-radius: 1px;
+    }
+    .timeline-track.prod-track { background: linear-gradient(90deg, var(--write)22, var(--write)); }
+    .timeline-track.cons-track { background: linear-gradient(90deg, var(--read)22, var(--read)); }
+    .timeline-event {
+      position: absolute;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+    .timeline-event:hover { transform: translate(-50%, -50%) scale(1.4); }
+    .timeline-event.push-evt { background: var(--write); box-shadow: 0 0 8px var(--write); }
+    .timeline-event.release-evt { background: var(--data); box-shadow: 0 0 8px var(--data); }
+    .timeline-event.acquire-evt { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+    .timeline-event.pop-evt { background: var(--read); box-shadow: 0 0 8px var(--read); }
+    .timeline-event.race-evt { background: var(--warn); box-shadow: 0 0 8px var(--warn); animation: race-blink 0.5s infinite; }
+    @keyframes race-blink {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.3; }
+    }
+    #sync-arrow-canvas {
+      position: absolute;
+      top: 0; left: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+    .ordering-explanation {
+      margin-top: 16px;
+      padding: 14px;
+      border-radius: 8px;
+      font-size: 0.75rem;
+      line-height: 1.6;
+    }
+    .explanation-safe { background: #06d6a010; border: 1px solid #06d6a030; color: #a0f0d0; }
+    .explanation-danger { background: #f7258510; border: 1px solid #f7258530; color: #ffa0b0; }
+    code.inline {
+      font-family: var(--font-code);
+      background: var(--bg-2);
+      padding: 2px 6px;
+      border-radius: 3px;
+      font-size: 0.85em;
+      color: var(--data);
+    }
+
+    /* ── Code snippet viewer ──────────────────────────────────────────── */
+    .code-block {
+      background: var(--bg-0);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px;
+      font-family: var(--font-code);
+      font-size: 0.72rem;
+      line-height: 1.8;
+      overflow-x: auto;
+      counter-reset: line;
+    }
+    .code-line {
+      display: block;
+      padding: 0 4px;
+      border-radius: 3px;
+      white-space: pre;
+      transition: background 0.2s ease;
+    }
+    .code-line:hover { background: #1e2d4020; }
+    .code-line.highlight { background: #00f5d415; }
+    .code-line.highlight-red { background: #f7258515; }
+    .kw   { color: #7ec8e3; }
+    .typ  { color: #b48cff; }
+    .cmt  { color: #4a6280; font-style: italic; }
+    .str  { color: #a8d8a8; }
+    .mem  { color: var(--warn); }
+    .num  { color: #f0a0a0; }
+    .fn   { color: var(--write); }
+
+    /* ── Responsive footer ────────────────────────────────────────────── */
+    footer {
+      margin-top: 40px;
+      border-top: 1px solid var(--border);
+      padding: 16px 32px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    footer p {
+      font-family: var(--font-code);
+      font-size: 0.65rem;
+      color: var(--dim);
+    }
+    .legend {
+      display: flex;
+      gap: 16px;
+    }
+    .legend-item {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 0.65rem;
+      color: var(--dim);
+    }
+    .legend-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+    }
+  </style>
+</head>
+<body>
+
+<!-- ── Header ─────────────────────────────────────────────────────────────── -->
+<header>
+  <div class="header-left">
+    <h1>LOCK-FREE SPSC RING BUFFER</h1>
+    <p>HFT IPC Simulation · Acquire-Release · Cache-Line Isolation</p>
+  </div>
+  <div class="header-right">
+    <div class="status-dot"></div>
+    <span class="status-text">LIVE SIM</span>
+  </div>
+</header>
+
+<!-- ── Tab Navigation ─────────────────────────────────────────────────────── -->
+<nav>
+  <button class="tab-btn active" onclick="switchTab('ring',this)" id="tab-btn-ring">
+    ① Ring Buffer <span class="badge">CORE</span>
+  </button>
+  <button class="tab-btn" onclick="switchTab('cache',this)" id="tab-btn-cache">
+    ② Cache Lines <span class="badge">PERF</span>
+  </button>
+  <button class="tab-btn" onclick="switchTab('ordering',this)" id="tab-btn-ordering">
+    ③ Memory Ordering <span class="badge">SAFETY</span>
+  </button>
+</nav>
+
+<!-- ════════════════════════════════════════════════════════════════════════ -->
+<!-- TAB 1: Ring Buffer                                                       -->
+<!-- ════════════════════════════════════════════════════════════════════════ -->
+<div id="tab-ring" class="tab-content active">
+  <div class="layout">
+
+    <!-- Controls card -->
+    <div class="card">
+      <div class="card-title">Controls</div>
+      <div class="controls-grid">
+
+        <div class="control-group">
+          <label>Producer speed <span id="prod-speed-label">10 msg/s</span></label>
+          <input type="range" id="prod-speed" min="1" max="100" value="10"
+            oninput="updateSpeed()">
+        </div>
+
+        <div class="control-group">
+          <label>Consumer speed <span id="cons-speed-label">8 msg/s</span></label>
+          <input type="range" id="cons-speed" min="1" max="100" value="8"
+            oninput="updateSpeed()">
+        </div>
+
+        <div class="control-group">
+          <label>Ring capacity</label>
+          <select id="cap-select" style="width:100%;background:var(--bg-2);color:#c8d8ec;border:1px solid var(--border);border-radius:4px;padding:6px;font-family:var(--font-code);font-size:0.72rem;" onchange="resetSim()">
+            <option value="8">8 slots</option>
+            <option value="16" selected>16 slots</option>
+            <option value="32">32 slots</option>
+          </select>
+        </div>
+
+        <div class="btn-row">
+          <button class="btn btn-write" onclick="manualPush()" id="btn-push">PUSH</button>
+          <button class="btn btn-read" onclick="manualPop()" id="btn-pop">POP</button>
+          <button class="btn btn-neutral" onclick="resetSim()">RESET</button>
+        </div>
+
+        <button class="btn btn-auto" id="btn-auto" onclick="toggleAuto()">▶ AUTO RUN</button>
+
+        <div class="card" style="padding:12px;margin-top:4px;">
+          <div class="card-title" style="font-size:0.62rem;margin-bottom:10px;">Legend</div>
+          <div class="legend" style="flex-direction:column;gap:8px;">
+            <div class="legend-item"><div class="legend-dot" style="background:var(--write);box-shadow:0 0 6px var(--write)"></div> Write pointer (Producer)</div>
+            <div class="legend-item"><div class="legend-dot" style="background:var(--read);box-shadow:0 0 6px var(--read)"></div> Read pointer (Consumer)</div>
+            <div class="legend-item"><div class="legend-dot" style="background:var(--data);box-shadow:0 0 6px var(--data)"></div> Slot has data (unread)</div>
+            <div class="legend-item"><div class="legend-dot" style="background:#162035;border:1px solid var(--border)"></div> Empty slot</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Canvas -->
+    <div class="card">
+      <div class="card-title">Ring Buffer Visualization</div>
+      <div class="canvas-wrap">
+        <canvas id="ring-canvas" width="420" height="420"></canvas>
+      </div>
+    </div>
+
+    <!-- Stats + log -->
+    <div style="display:grid;gap:16px;align-content:start;">
+      <div class="card">
+        <div class="card-title">Live Stats</div>
+        <div class="stats-grid">
+          <div class="stat-row">
+            <span class="stat-label">PUSHED</span>
+            <span class="stat-value" id="stat-pushed">0</span>
+          </div>
+          <div class="stat-row">
+            <span class="stat-label">POPPED</span>
+            <span class="stat-value read-color" id="stat-popped">0</span>
+          </div>
+          <div class="stat-row">
+            <span class="stat-label">DROPPED</span>
+            <span class="stat-value warn-color" id="stat-dropped">0</span>
+          </div>
+          <div class="stat-row">
+            <span class="stat-label">BUFFER FILL</span>
+            <span class="stat-value" id="stat-fill">0 / 16</span>
+          </div>
+          <div>
+            <div class="fill-bar-wrap">
+              <div class="fill-bar-inner" id="fill-bar" style="width:0%"></div>
+            </div>
+          </div>
+          <div class="stat-row">
+            <span class="stat-label">WRITE IDX</span>
+            <span class="stat-value" id="stat-wridx">0</span>
+          </div>
+          <div class="stat-row">
+            <span class="stat-label">READ IDX</span>
+            <span class="stat-value read-color" id="stat-rdidx">0</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Event Log</div>
+        <div class="event-log" id="event-log"></div>
+      </div>
+    </div>
+
+  </div><!-- end layout -->
+</div>
+
+<!-- ════════════════════════════════════════════════════════════════════════ -->
+<!-- TAB 2: Cache Lines                                                       -->
+<!-- ════════════════════════════════════════════════════════════════════════ -->
+<div id="tab-cache" class="tab-content">
+  <div class="layout">
+
+    <!-- False Sharing (BAD) -->
+    <div class="card">
+      <div class="card-title" style="color:var(--warn)">❌ Without Padding (False Sharing)</div>
+
+      <p style="font-size:0.72rem;color:var(--dim);line-height:1.6;margin-bottom:12px;">
+        Both <code class="inline">write_idx</code> and <code class="inline">read_idx</code>
+        are packed onto the <strong style="color:var(--warn)">same 64-byte cache line</strong>.
+        Each time Core 0 updates write_idx, the hardware broadcasts a cache-invalidation
+        to Core 1 — forcing a round-trip to L3 cache, even though Core 1 only cares about read_idx.
+      </p>
+
+      <div class="code-block">
+<span class="code-line"><span class="kw">struct</span> <span class="typ">BadRingBuffer</span> {</span>
+<span class="code-line">  T slots[Capacity];       <span class="cmt">// large data array</span></span>
+<span class="code-line highlight-red">  atomic&lt;size_t&gt; write_idx; <span class="cmt">// ← SAME CACHE LINE!</span></span>
+<span class="code-line highlight-red">  atomic&lt;size_t&gt; read_idx;  <span class="cmt">// ← SAME CACHE LINE!</span></span>
+<span class="code-line">};</span>
+      </div>
+
+      <div class="mem-grid" id="mem-bad"></div>
+      <div class="cache-line-label" style="border:1px solid var(--warn);color:var(--warn);">
+        <div class="cl-dot" style="background:var(--warn)"></div>
+        Cache line 0 (64 bytes): slots tail + write_idx + read_idx — ALL TOGETHER
+      </div>
+
+      <div class="ping-pong-viz" id="ping-pong-bad">
+        <div class="core-box" id="core0-bad">
+          <div class="core-label">CORE 0 (Producer)</div>
+          <div class="core-cache-state" id="core0-state">VALID</div>
+        </div>
+        <div class="core-box" id="core1-bad">
+          <div class="core-label">CORE 1 (Consumer)</div>
+          <div class="core-cache-state" id="core1-state">VALID</div>
+        </div>
+      </div>
+
+      <div class="impact-bar">
+        <div class="impact-label">
+          <span>Latency penalty</span>
+          <span style="color:var(--warn)" id="bad-penalty">HIGH (~3-7x slower)</span>
+        </div>
+        <div class="impact-track">
+          <div class="impact-fill" id="bad-fill" style="width:75%;background:linear-gradient(90deg,var(--warn),var(--read));box-shadow:0 0 8px var(--warn)"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- With Padding (GOOD) -->
+    <div class="card">
+      <div class="card-title" style="color:var(--ok)">✅ With alignas(64) Padding</div>
+
+      <p style="font-size:0.72rem;color:var(--dim);line-height:1.6;margin-bottom:12px;">
+        <code class="inline">alignas(64)</code> forces each atomic onto its own
+        <strong style="color:var(--ok)">dedicated cache line</strong>.
+        Core 0's writes to write_idx only invalidate Core 0's cache line.
+        Core 1 reads read_idx from a completely separate cache line — zero interference.
+      </p>
+
+      <div class="code-block">
+<span class="code-line"><span class="kw">struct</span> <span class="typ">GoodRingBuffer</span> {</span>
+<span class="code-line">  T slots[Capacity];</span>
+<span class="code-line highlight">  <span class="mem">alignas(64)</span> atomic&lt;size_t&gt; write_idx; <span class="cmt">// Core 0's cache line</span></span>
+<span class="code-line highlight">  <span class="kw">char</span> _pad1[<span class="num">56</span>]; <span class="cmt">// fills the remaining 56 bytes</span></span>
+<span class="code-line highlight">  <span class="mem">alignas(64)</span> atomic&lt;size_t&gt; read_idx;  <span class="cmt">// Core 1's cache line</span></span>
+<span class="code-line highlight">  <span class="kw">char</span> _pad2[<span class="num">56</span>];</span>
+<span class="code-line">};</span>
+      </div>
+
+      <div class="mem-grid" id="mem-good"></div>
+      <div style="display:grid;gap:6px;margin-top:8px;">
+        <div class="cache-line-label" style="border:1px solid var(--write);color:var(--write);">
+          <div class="cl-dot" style="background:var(--write)"></div>
+          Cache line N+0: write_idx (8B) + padding (56B) — CORE 0 ONLY
+        </div>
+        <div class="cache-line-label" style="border:1px solid var(--read);color:var(--read);">
+          <div class="cl-dot" style="background:var(--read)"></div>
+          Cache line N+1: read_idx (8B) + padding (56B) — CORE 1 ONLY
+        </div>
+      </div>
+
+      <div class="ping-pong-viz">
+        <div class="core-box active-write">
+          <div class="core-label">CORE 0 (Producer)</div>
+          <div class="core-cache-state cache-hit">OWNED ✓</div>
+        </div>
+        <div class="core-box active-read">
+          <div class="core-label">CORE 1 (Consumer)</div>
+          <div class="core-cache-state cache-hit">OWNED ✓</div>
+        </div>
+      </div>
+
+      <div class="impact-bar">
+        <div class="impact-label">
+          <span>Latency penalty</span>
+          <span style="color:var(--ok)">NONE (optimal)</span>
+        </div>
+        <div class="impact-track">
+          <div class="impact-fill" style="width:8%;background:linear-gradient(90deg,var(--ok),var(--write));box-shadow:0 0 8px var(--ok)"></div>
+        </div>
+      </div>
+    </div>
+
+  </div><!-- end layout -->
+</div>
+
+<!-- ════════════════════════════════════════════════════════════════════════ -->
+<!-- TAB 3: Memory Ordering                                                   -->
+<!-- ════════════════════════════════════════════════════════════════════════ -->
+<div id="tab-ordering" class="tab-content">
+  <div class="layout">
+
+    <!-- Mode selector -->
+    <div>
+      <div class="card" style="margin-bottom:16px;">
+        <div class="card-title">Ordering Mode</div>
+        <button class="ordering-mode-btn active-mode" onclick="setOrderingMode('acqrel',this)" id="mode-acqrel">
+          ① memory_order_acquire / release
+        </button>
+        <button class="ordering-mode-btn" onclick="setOrderingMode('seqcst',this)" id="mode-seqcst">
+          ② memory_order_seq_cst (default, slow)
+        </button>
+        <button class="ordering-mode-btn danger-mode" onclick="setOrderingMode('relaxed',this)" id="mode-relaxed">
+          ③ memory_order_relaxed (DANGER ⚠)
+        </button>
+      </div>
+
+      <div class="card">
+        <div class="card-title">What Guarantees?</div>
+        <div style="font-size:0.72rem;color:var(--dim);line-height:1.7;" id="ordering-desc">
+          <strong style="color:var(--write)">Acquire-Release</strong> is the precise tool for SPSC.
+          <br><br>
+          The Producer <strong>RELEASES</strong> write_idx after writing data.
+          The Consumer <strong>ACQUIRES</strong> write_idx before reading data.
+          <br><br>
+          This creates a <strong style="color:var(--ok)">synchronizes-with</strong> relationship:
+          all writes before the Release are visible after the Acquire. This is exactly what a mutex provides — without any syscall.
+          <br><br>
+          Performance: ~2–4 CPU cycles overhead vs 2,000–10,000 cycles for a mutex.
+        </div>
+      </div>
+    </div>
+
+    <!-- Timeline visualization -->
+    <div class="card">
+      <div class="card-title">Operation Timeline</div>
+
+      <div class="timeline-wrap" id="timeline-wrap" style="height:200px;position:relative;">
+        <canvas id="sync-arrow-canvas"></canvas>
+        <!-- Rendered by JS -->
+      </div>
+
+      <div class="ordering-explanation explanation-safe" id="ordering-explanation">
+        <strong>✓ SAFE:</strong> The RELEASE on write_idx in step ③ creates a
+        <em>happens-before</em> edge to the ACQUIRE in step ⑤.
+        Every memory write before ③ (including the slots[] write in ②)
+        is guaranteed visible after ⑤. The Consumer safely reads
+        the data in ⑥ without any data race.
+      </div>
+
+      <div style="margin-top:16px;">
+        <div class="card-title">The Hot Path (try_push)</div>
+        <div class="code-block" id="ordering-code">
+<span class="code-line"><span class="fn">try_push</span>(<span class="kw">const</span> T&amp; item) {</span>
+<span class="code-line">  size_t wIdx = write_idx.<span class="fn">load</span>(<span class="mem">relaxed</span>);   <span class="cmt">// ① read OWN index</span></span>
+<span class="code-line">  <span class="kw">if</span> (wIdx - read_idx.<span class="fn">load</span>(<span class="mem">acquire</span>) == Cap)</span>
+<span class="code-line">    <span class="kw">return false</span>;                            <span class="cmt">// ② full check</span></span>
+<span class="code-line highlight">  slots_[wIdx &amp; mask] = item;              <span class="cmt">// ③ WRITE DATA</span></span>
+<span class="code-line highlight">  write_idx.<span class="fn">store</span>(wIdx+<span class="num">1</span>, <span class="mem">release</span>);      <span class="cmt">// ④ RELEASE pointer</span></span>
+<span class="code-line">}</span>
+<span class="code-line"> </span>
+<span class="code-line"><span class="fn">try_pop</span>(T&amp; item) {</span>
+<span class="code-line">  size_t rIdx = read_idx.<span class="fn">load</span>(<span class="mem">relaxed</span>);    <span class="cmt">// ⑤ read OWN index</span></span>
+<span class="code-line highlight">  <span class="kw">if</span> (rIdx == write_idx.<span class="fn">load</span>(<span class="mem">acquire</span>))     <span class="cmt">// ⑥ ACQUIRE pointer</span></span>
+<span class="code-line">    <span class="kw">return false</span>;                            <span class="cmt">// ⑦ empty check</span></span>
+<span class="code-line highlight">  item = slots_[rIdx &amp; mask];              <span class="cmt">// ⑧ READ DATA (safe!)</span></span>
+<span class="code-line">  read_idx.<span class="fn">store</span>(rIdx+<span class="num">1</span>, <span class="mem">release</span>);       <span class="cmt">// ⑨ RELEASE read ptr</span></span>
+<span class="code-line">}</span>
+        </div>
+      </div>
+    </div>
+
+  </div><!-- end layout -->
+</div>
+
+<!-- ── Footer ─────────────────────────────────────────────────────────────── -->
+<footer>
+  <p>lock-free-spsc · C++20 · POSIX shm_open · x86-64 / Apple Silicon</p>
+  <div class="legend">
+    <div class="legend-item"><div class="legend-dot" style="background:var(--write)"></div>Producer / Write</div>
+    <div class="legend-item"><div class="legend-dot" style="background:var(--read)"></div>Consumer / Read</div>
+    <div class="legend-item"><div class="legend-dot" style="background:var(--data)"></div>Data in buffer</div>
+  </div>
+</footer>
+
+<!-- ════════════════════════════════════════════════════════════════════════ -->
+<!-- JavaScript                                                               -->
+<!-- ════════════════════════════════════════════════════════════════════════ -->
+<script>
+// ─── Ring Buffer Simulation ───────────────────────────────────────────────────
+class RingBufferSim {
+  constructor(capacity) {
+    this.capacity = capacity;
+    this.mask     = capacity - 1;
+    this.slots    = new Array(capacity).fill(null);
+    this.writeIdx = 0;
+    this.readIdx  = 0;
+  }
+  get size()  { return this.writeIdx - this.readIdx; }
+  get full()  { return this.size === this.capacity; }
+  get empty() { return this.size === 0; }
+
+  tryPush(value) {
+    if (this.full) return false;
+    this.slots[this.writeIdx & this.mask] = value;
+    this.writeIdx++;
+    return true;
+  }
+  tryPop() {
+    if (this.empty) return null;
+    const val = this.slots[this.readIdx & this.mask];
+    this.slots[this.readIdx & this.mask] = null;
+    this.readIdx++;
+    return val;
+  }
+}
+
+// ─── State ───────────────────────────────────────────────────────────────────
+let ring    = new RingBufferSim(16);
+let pushed  = 0, popped = 0, dropped = 0;
+let counter = 1000; // value to push (starts at 1000 for realism)
+let autoRunning = false;
+let autoTimer   = null;
+let flashStates = {}; // slot index → {color, alpha, countdown}
+
+// ─── Ring Canvas Drawing ──────────────────────────────────────────────────────
+const canvas  = document.getElementById('ring-canvas');
+const ctx     = canvas.getContext('2d');
+const CX = canvas.width / 2, CY = canvas.height / 2;
+const R_OUTER = 160, R_INNER = 80, R_SLOT = 22;
+
+function slotAngle(i, cap) {
+  return -Math.PI / 2 + (2 * Math.PI * i) / cap;
+}
+function slotPos(i, cap) {
+  const a = slotAngle(i, cap);
+  const R = (R_OUTER + R_INNER) / 2;
+  return { x: CX + R * Math.cos(a), y: CY + R * Math.sin(a) };
+}
+
+function lerp(a, b, t) { return a + (b - a) * t; }
+
+function hexToRgb(hex) {
+  const r = parseInt(hex.slice(1,3),16);
+  const g = parseInt(hex.slice(3,5),16);
+  const b = parseInt(hex.slice(5,7),16);
+  return [r,g,b];
+}
+
+function drawRingBuffer() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  const cap = ring.capacity;
+
+  // Draw outer and inner ring guides
+  ctx.beginPath();
+  ctx.arc(CX, CY, R_OUTER + R_SLOT + 4, 0, Math.PI * 2);
+  ctx.strokeStyle = '#1e304020';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(CX, CY, R_INNER - R_SLOT - 4, 0, Math.PI * 2);
+  ctx.strokeStyle = '#1e304020';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Draw slots
+  for (let i = 0; i < cap; i++) {
+    const pos     = slotPos(i, cap);
+    const slotIdx = i;
+    const hasData = ring.slots[slotIdx] !== null;
+    const isWrite = (ring.writeIdx & ring.mask) === slotIdx && !ring.full;
+    const isRead  = (ring.readIdx & ring.mask) === slotIdx;
+
+    // Flash state
+    let flashAlpha = 0, flashColor = null;
+    if (flashStates[slotIdx]) {
+      flashAlpha = flashStates[slotIdx].alpha;
+      flashColor = flashStates[slotIdx].color;
+    }
+
+    // Base color
+    let baseColor = '#0d1526';
+    let borderColor = '#1e3050';
+    let borderWidth = 1.5;
+    let glowColor = null;
+
+    if (hasData) {
+      baseColor   = '#1a0d30';
+      borderColor = '#b48cff';
+      glowColor   = '#b48cff';
+    }
+
+    // Draw glow
+    if (glowColor || flashAlpha > 0) {
+      ctx.save();
+      ctx.shadowColor = flashColor || glowColor || '#b48cff';
+      ctx.shadowBlur  = flashAlpha > 0 ? 30 * flashAlpha : 14;
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, R_SLOT, 0, Math.PI * 2);
+      ctx.fillStyle = 'transparent';
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Draw slot circle
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, R_SLOT, 0, Math.PI * 2);
+    if (flashAlpha > 0 && flashColor) {
+      const [r,g,b] = hexToRgb(flashColor);
+      const blended = `rgba(${r},${g},${b},${flashAlpha * 0.4})`;
+      ctx.fillStyle = blended;
+    } else {
+      ctx.fillStyle = baseColor;
+    }
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, R_SLOT, 0, Math.PI * 2);
+    ctx.strokeStyle = flashAlpha > 0 && flashColor ? flashColor : borderColor;
+    ctx.lineWidth = borderWidth;
+    ctx.stroke();
+
+    // Draw slot index label (small)
+    ctx.fillStyle = '#2a4060';
+    ctx.font = '9px JetBrains Mono';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(slotIdx.toString(), pos.x, pos.y + R_SLOT + 10);
+
+    // Draw slot value
+    if (hasData) {
+      ctx.fillStyle = '#c8a8ff';
+      ctx.font = 'bold 10px JetBrains Mono';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const val = ring.slots[slotIdx];
+      ctx.fillText(String(val).slice(-4), pos.x, pos.y);
+    }
+  }
+
+  // Draw Write pointer arrow
+  drawPointer(ring.writeIdx & ring.mask, cap, '#00f5d4', 'W', R_OUTER + 20);
+  // Draw Read pointer arrow
+  drawPointer(ring.readIdx & ring.mask, cap, '#f72585', 'R', R_INNER - 20);
+
+  // Draw center stats
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(CX, CY, R_INNER - R_SLOT - 10, 0, Math.PI * 2);
+  ctx.fillStyle = '#080f1e';
+  ctx.fill();
+  ctx.strokeStyle = '#1e3050';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.restore();
+
+  const fillPct = ring.capacity > 0 ? (ring.size / ring.capacity * 100).toFixed(0) : 0;
+  ctx.fillStyle = '#00f5d4';
+  ctx.font = 'bold 22px Inter';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(fillPct + '%', CX, CY - 10);
+
+  ctx.fillStyle = '#4a6280';
+  ctx.font = '10px Inter';
+  ctx.fillText('FILL', CX, CY + 10);
+}
+
+function drawPointer(slotIdx, cap, color, label, radius) {
+  const a   = slotAngle(slotIdx, cap);
+  const R   = (R_OUTER + R_INNER) / 2;
+  const sx  = CX + R * Math.cos(a);
+  const sy  = CY + R * Math.sin(a);
+  const ex  = CX + radius * Math.cos(a);
+  const ey  = CY + radius * Math.sin(a);
+
+  ctx.save();
+  ctx.shadowColor = color;
+  ctx.shadowBlur  = 12;
+
+  // Line
+  ctx.beginPath();
+  ctx.moveTo(sx, sy);
+  ctx.lineTo(ex, ey);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2.5;
+  ctx.setLineDash([4,3]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Arrowhead
+  const angle = Math.atan2(ey - sy, ex - sx);
+  const arrowSize = 8;
+  ctx.beginPath();
+  ctx.moveTo(ex, ey);
+  ctx.lineTo(ex - arrowSize * Math.cos(angle - 0.45), ey - arrowSize * Math.sin(angle - 0.45));
+  ctx.lineTo(ex - arrowSize * Math.cos(angle + 0.45), ey - arrowSize * Math.sin(angle + 0.45));
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+
+  // Label circle
+  ctx.beginPath();
+  ctx.arc(ex, ey, 12, 0, Math.PI * 2);
+  ctx.fillStyle = color + '22';
+  ctx.fill();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = color;
+  ctx.font = 'bold 10px JetBrains Mono';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, ex, ey);
+
+  ctx.restore();
+}
+
+// ─── Flash animation ──────────────────────────────────────────────────────────
+function flashSlot(slotIdx, color) {
+  flashStates[slotIdx] = { alpha: 1.0, color, countdown: 8 };
+}
+
+function tickFlash() {
+  for (const key in flashStates) {
+    flashStates[key].alpha -= 0.12;
+    if (flashStates[key].alpha <= 0) delete flashStates[key];
+  }
+}
+
+// ─── Animation loop ───────────────────────────────────────────────────────────
+function animate() {
+  tickFlash();
+  drawRingBuffer();
+  updateStatsDisplay();
+  requestAnimationFrame(animate);
+}
+animate();
+
+// ─── Manual controls ──────────────────────────────────────────────────────────
+function manualPush() {
+  const slotIdx = ring.writeIdx & ring.mask;
+  if (ring.tryPush(counter++)) {
+    pushed++;
+    flashSlot(slotIdx, '#00f5d4');
+    logEvent(`PUSH → slot[${slotIdx}] val=${counter-1}`, 'log-push');
+  } else {
+    dropped++;
+    logEvent(`PUSH FAILED (buffer full, ${ring.capacity}/${ring.capacity})`, 'log-full');
+  }
+}
+
+function manualPop() {
+  const slotIdx = ring.readIdx & ring.mask;
+  const val = ring.tryPop();
+  if (val !== null) {
+    popped++;
+    flashSlot(slotIdx, '#f72585');
+    logEvent(`POP  ← slot[${slotIdx}] val=${val}`, 'log-pop');
+  } else {
+    logEvent(`POP FAILED (buffer empty)`, 'log-empty');
+  }
+}
+
+function toggleAuto() {
+  autoRunning = !autoRunning;
+  const btn = document.getElementById('btn-auto');
+  if (autoRunning) {
+    btn.textContent = '⏸ PAUSE';
+    btn.classList.add('running');
+    runAutoStep();
+  } else {
+    btn.textContent = '▶ AUTO RUN';
+    btn.classList.remove('running');
+    if (autoTimer) clearTimeout(autoTimer);
+  }
+}
+
+function runAutoStep() {
+  if (!autoRunning) return;
+  const prodSpeed = parseInt(document.getElementById('prod-speed').value);
+  const consSpeed = parseInt(document.getElementById('cons-speed').value);
+
+  // Push one message based on producer speed
+  const shouldPush = Math.random() < prodSpeed / 100;
+  const shouldPop  = Math.random() < consSpeed / 100;
+
+  if (shouldPush) manualPush();
+  if (shouldPop)  manualPop();
+
+  // Schedule next step (base interval = 50ms, higher speed = less delay)
+  const delay = Math.max(10, 80 - prodSpeed);
+  autoTimer = setTimeout(runAutoStep, delay);
+}
+
+function updateSpeed() {
+  const p = document.getElementById('prod-speed').value;
+  const c = document.getElementById('cons-speed').value;
+  document.getElementById('prod-speed-label').textContent = p + ' msg/s';
+  document.getElementById('cons-speed-label').textContent = c + ' msg/s';
+}
+
+function resetSim() {
+  const cap = parseInt(document.getElementById('cap-select').value);
+  ring = new RingBufferSim(cap);
+  pushed = 0; popped = 0; dropped = 0; counter = 1000;
+  flashStates = {};
+  document.getElementById('event-log').innerHTML = '';
+  if (autoRunning) toggleAuto();
+}
+
+function updateStatsDisplay() {
+  document.getElementById('stat-pushed').textContent  = pushed.toLocaleString();
+  document.getElementById('stat-popped').textContent  = popped.toLocaleString();
+  document.getElementById('stat-dropped').textContent = dropped > 0
+    ? dropped.toLocaleString() : '0';
+  document.getElementById('stat-fill').textContent = `${ring.size} / ${ring.capacity}`;
+  document.getElementById('stat-wridx').textContent  = ring.writeIdx;
+  document.getElementById('stat-rdidx').textContent  = ring.readIdx;
+
+  const pct = ring.capacity > 0 ? (ring.size / ring.capacity * 100) : 0;
+  document.getElementById('fill-bar').style.width = pct + '%';
+  const fillBar = document.getElementById('fill-bar');
+  if (pct > 80) {
+    fillBar.style.background = 'linear-gradient(90deg,var(--warn),var(--read))';
+    fillBar.style.boxShadow  = '0 0 8px var(--warn)';
+  } else {
+    fillBar.style.background = 'linear-gradient(90deg,var(--write),var(--data))';
+    fillBar.style.boxShadow  = '0 0 8px var(--write)';
+  }
+}
+
+function logEvent(msg, cls) {
+  const log = document.getElementById('event-log');
+  const now = new Date();
+  const ts  = `${now.getHours().toString().padStart(2,'0')}:` +
+               `${now.getMinutes().toString().padStart(2,'0')}:` +
+               `${now.getSeconds().toString().padStart(2,'0')}.` +
+               `${now.getMilliseconds().toString().padStart(3,'0')}`;
+  const el = document.createElement('div');
+  el.className = `log-entry ${cls}`;
+  el.textContent = `[${ts}] ${msg}`;
+  log.appendChild(el);
+  log.scrollTop = log.scrollHeight;
+  // Keep log size manageable
+  while (log.children.length > 200) log.removeChild(log.firstChild);
+}
+
+// ─── Tab switching ────────────────────────────────────────────────────────────
+function switchTab(name, btn) {
+  document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById(`tab-${name}`).classList.add('active');
+  btn.classList.add('active');
+  if (name === 'ordering') drawOrderingTimeline();
+}
+
+// ─── Tab 2: Cache Line Memory Grid ───────────────────────────────────────────
+function buildMemGrid(containerId, mode) {
+  const container = document.getElementById(containerId);
+  container.innerHTML = '';
+
+  // 16 cells = 16 bytes × 8 columns = 128 bytes shown
+  // Layout: [slots tail: 10 cells] [write_idx: 1] [read_idx: 1] [padding: 4]
+  // For "bad" (no padding): write and read are adjacent
+  // For "good" (padded): write has 7 pad cells after it, then read with 7 pad
+
+  const cells = 16;
+  for (let i = 0; i < cells; i++) {
+    const cell = document.createElement('div');
+    cell.className = 'mem-cell';
+
+    if (mode === 'bad') {
+      if (i < 8)  { cell.classList.add('slots-data'); cell.textContent = 'data'; }
+      else if (i === 8) { cell.classList.add('write-idx'); cell.textContent = 'W'; cell.classList.add('false-share-bad'); }
+      else if (i === 9) { cell.classList.add('read-idx');  cell.textContent = 'R'; cell.classList.add('false-share-bad'); }
+      else { cell.classList.add('padding-byte'); cell.textContent = '...'; }
+    } else {
+      if (i < 6)  { cell.classList.add('slots-data'); cell.textContent = 'data'; }
+      else if (i === 6) { cell.classList.add('write-idx'); cell.textContent = 'W'; }
+      else if (i === 7) { cell.classList.add('padding-byte'); cell.textContent = 'pad'; }
+      else if (i === 8) { cell.classList.add('read-idx'); cell.textContent = 'R'; }
+      else if (i === 9) { cell.classList.add('padding-byte'); cell.textContent = 'pad'; }
+      else { cell.classList.add('slots-data'); cell.textContent = '···'; }
+    }
+    container.appendChild(cell);
+  }
+}
+
+buildMemGrid('mem-bad', 'bad');
+buildMemGrid('mem-good', 'good');
+
+// Ping-pong animation for bad layout
+let pingPongPhase = 0;
+function animatePingPong() {
+  const c0state = document.getElementById('core0-state');
+  const c1state = document.getElementById('core1-state');
+  const c0box   = document.getElementById('core0-bad');
+  const c1box   = document.getElementById('core1-bad');
+
+  if (!c0state) return;
+
+  pingPongPhase = (pingPongPhase + 1) % 4;
+  switch(pingPongPhase) {
+    case 0:
+      c0state.textContent = 'WRITE'; c0state.className='core-cache-state cache-miss';
+      c1state.textContent = 'INVALIDATED'; c1state.className='core-cache-state cache-inval';
+      c0box.className='core-box active-write'; c1box.className='core-box';
+      break;
+    case 1:
+      c0state.textContent = 'VALID'; c0state.className='core-cache-state cache-hit';
+      c1state.textContent = 'FETCHING...'; c1state.className='core-cache-state cache-miss';
+      break;
+    case 2:
+      c1state.textContent = 'WRITE'; c1state.className='core-cache-state cache-miss';
+      c0state.textContent = 'INVALIDATED'; c0state.className='core-cache-state cache-inval';
+      c0box.className='core-box'; c1box.className='core-box active-read';
+      break;
+    case 3:
+      c1state.textContent = 'VALID'; c1state.className='core-cache-state cache-hit';
+      c0state.textContent = 'FETCHING...'; c0state.className='core-cache-state cache-miss';
+      break;
+  }
+}
+setInterval(animatePingPong, 1200);
+
+// ─── Tab 3: Ordering Timeline ─────────────────────────────────────────────────
+let currentOrderingMode = 'acqrel';
+
+function setOrderingMode(mode, btn) {
+  currentOrderingMode = mode;
+  document.querySelectorAll('.ordering-mode-btn').forEach(b => {
+    b.classList.remove('active-mode');
+  });
+  btn.classList.add('active-mode');
+  drawOrderingTimeline();
+  updateOrderingExplanation(mode);
+}
+
+function updateOrderingExplanation(mode) {
+  const desc = document.getElementById('ordering-desc');
+  const expl = document.getElementById('ordering-explanation');
+  if (mode === 'acqrel') {
+    desc.innerHTML = `<strong style="color:var(--write)">Acquire-Release</strong> is the <em>precise</em> tool for SPSC.<br><br>
+      The Producer <strong>RELEASES</strong> write_idx after writing data.
+      The Consumer <strong>ACQUIRES</strong> write_idx before reading data.<br><br>
+      This creates a <strong style="color:var(--ok)">synchronizes-with</strong> edge:
+      all writes before the Release are visible after the Acquire — exactly what a mutex gives, without any syscall.<br><br>
+      Cost: ~2–4 CPU cycles (vs 2,000–10,000 for a mutex).`;
+    expl.className = 'ordering-explanation explanation-safe';
+    expl.innerHTML = `<strong>✓ SAFE:</strong> The RELEASE on write_idx creates a <em>happens-before</em> edge to the ACQUIRE. Every memory write before RELEASE (including the slots[] write) is guaranteed visible after ACQUIRE. Zero data races.`;
+  } else if (mode === 'seqcst') {
+    desc.innerHTML = `<strong style="color:var(--warn)">Sequential Consistency</strong> is the C++ default — strongest guarantee, highest cost.<br><br>
+      It inserts a full <strong>memory fence</strong> on every atomic operation. All threads see all atomic operations in the exact same global order.<br><br>
+      For SPSC, this is <strong>overkill</strong>. We don't need a global ordering — we just need the Producer-Consumer pair to agree. Acquire-Release is sufficient and 2–3x faster.`;
+    expl.className = 'ordering-explanation explanation-safe';
+    expl.innerHTML = `<strong>✓ SAFE but SLOW:</strong> seq_cst gives more ordering guarantees than we need. It works correctly but wastes CPU cycles with full fence instructions on every atomic op.`;
+  } else {
+    desc.innerHTML = `<strong style="color:var(--read)">memory_order_relaxed ⚠ DANGER</strong><br><br>
+      Relaxed ordering gives <strong>NO synchronization guarantees</strong>. The CPU and compiler are free to reorder instructions any way they like for performance.<br><br>
+      <strong>What can go wrong:</strong> The Producer might update write_idx <em>before</em> the data is written to the slot. The Consumer sees the pointer update, tries to read the slot — and reads <strong style="color:var(--read)">garbage or partially-written data</strong>. This is a data race — undefined behavior in C++.`;
+    expl.className = 'ordering-explanation explanation-danger';
+    expl.innerHTML = `<strong>✗ DATA RACE:</strong> Without acquire-release, the CPU can reorder the pointer update <em>before</em> the data write. The Consumer reads uninitialized/garbage data from slots[]. This is undefined behavior and will cause silent corruption in production.`;
+  }
+}
+
+function drawOrderingTimeline() {
+  const wrap   = document.getElementById('timeline-wrap');
+  const sc     = document.getElementById('sync-arrow-canvas');
+  const W = wrap.clientWidth || 600;
+  const H = 200;
+  sc.width  = W;
+  sc.height = H;
+  const c = sc.getContext('2d');
+  c.clearRect(0, 0, W, H);
+
+  const mode = currentOrderingMode;
+
+  // Define events
+  const prodY = 60, consY = 140;
+  const prodEvents = [
+    { x: 0.10, label: '① write_idx.load(relaxed)', color: '#00f5d4' },
+    { x: 0.30, label: '② slots[w] = item', color: '#b48cff' },
+    { x: 0.50, label: '③ write_idx.store(RELEASE)', color: '#00f5d4', bold: true },
+  ];
+  const consEvents = [
+    { x: 0.60, label: '④ write_idx.load(ACQUIRE)', color: '#06d6a0', bold: true },
+    { x: 0.75, label: '⑤ item = slots[r]', color: '#b48cff' },
+    { x: 0.90, label: '⑥ read_idx.store(release)', color: '#f72585' },
+  ];
+
+  const prodLine = c.createLinearGradient(0, 0, W, 0);
+  prodLine.addColorStop(0, '#00f5d422');
+  prodLine.addColorStop(1, '#00f5d4');
+
+  const consLine = c.createLinearGradient(0, 0, W, 0);
+  consLine.addColorStop(0, '#f7258522');
+  consLine.addColorStop(1, '#f72585');
+
+  // Draw actor labels
+  c.font = 'bold 11px JetBrains Mono';
+  c.fillStyle = '#00f5d4';
+  c.textAlign = 'right';
+  c.textBaseline = 'middle';
+  c.fillText('PRODUCER', 70, prodY);
+
+  c.fillStyle = '#f72585';
+  c.fillText('CONSUMER', 70, consY);
+
+  // Draw timeline tracks
+  c.beginPath();
+  c.moveTo(80, prodY);
+  c.lineTo(W - 20, prodY);
+  c.strokeStyle = prodLine;
+  c.lineWidth = 2;
+  c.stroke();
+
+  c.beginPath();
+  c.moveTo(80, consY);
+  c.lineTo(W - 20, consY);
+  c.strokeStyle = consLine;
+  c.lineWidth = 2;
+  c.stroke();
+
+  // Draw events
+  const allEvents = [
+    ...prodEvents.map(e => ({...e, y: prodY, actor: 'prod'})),
+    ...consEvents.map(e => ({...e, y: consY, actor: 'cons'})),
+  ];
+
+  allEvents.forEach(ev => {
+    const px = 80 + ev.x * (W - 100);
+    const isRace = mode === 'relaxed' && (ev.label.includes('RELEASE') || ev.label.includes('ACQUIRE'));
+
+    // Event dot
+    c.beginPath();
+    c.arc(px, ev.y, isRace ? 9 : 7, 0, Math.PI * 2);
+    c.fillStyle   = isRace ? '#ffd60a' : ev.color;
+    c.shadowColor = isRace ? '#ffd60a' : ev.color;
+    c.shadowBlur  = isRace ? 16 : 10;
+    c.fill();
+    c.shadowBlur = 0;
+
+    // Label
+    c.font = ev.bold ? 'bold 9px JetBrains Mono' : '9px JetBrains Mono';
+    c.fillStyle = isRace ? '#ffd60a' : ev.color;
+    c.textAlign = 'center';
+    c.textBaseline = ev.y === prodY ? 'bottom' : 'top';
+    const labelY = ev.y === prodY ? ev.y - 14 : ev.y + 14;
+    c.fillText(ev.label, px, labelY);
+  });
+
+  // Draw synchronization arrow (release → acquire)
+  if (mode === 'acqrel' || mode === 'seqcst') {
+    const relX = 80 + 0.50 * (W - 100);
+    const acqX = 80 + 0.60 * (W - 100);
+    c.beginPath();
+    c.moveTo(relX, prodY + 7);
+    c.bezierCurveTo(
+      relX + 10, (prodY + consY) / 2,
+      acqX - 10, (prodY + consY) / 2,
+      acqX, consY - 7
+    );
+    c.strokeStyle = '#06d6a0';
+    c.lineWidth = 2;
+    c.shadowColor = '#06d6a0';
+    c.shadowBlur = 8;
+    c.stroke();
+    c.shadowBlur = 0;
+
+    // Arrow tip
+    c.beginPath();
+    c.moveTo(acqX, consY - 7);
+    c.lineTo(acqX - 5, consY - 16);
+    c.lineTo(acqX + 5, consY - 16);
+    c.closePath();
+    c.fillStyle = '#06d6a0';
+    c.fill();
+
+    // "happens-before" label
+    c.font = 'bold 9px JetBrains Mono';
+    c.fillStyle = '#06d6a0';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText('happens-before', (relX + acqX) / 2, (prodY + consY) / 2);
+  } else if (mode === 'relaxed') {
+    // Draw chaos arrows
+    const relX = 80 + 0.50 * (W - 100);
+    c.font = 'bold 11px Inter';
+    c.fillStyle = '#ffd60a';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText('⚠ NO SYNC GUARANTEE — CPU can reorder!', W / 2, (prodY + consY) / 2);
+
+    // Draw reordering arrows
+    for (let i = 0; i < 3; i++) {
+      const sx = relX - 40 + i * 20;
+      c.beginPath();
+      c.moveTo(sx, prodY + 5);
+      c.lineTo(sx + 30, consY - 5);
+      c.strokeStyle = '#ffd60a44';
+      c.lineWidth = 1;
+      c.setLineDash([3,3]);
+      c.stroke();
+      c.setLineDash([]);
+    }
+  }
+}
+
+// Init
+updateSpeed();
+</script>
+
+</body>
+</html>

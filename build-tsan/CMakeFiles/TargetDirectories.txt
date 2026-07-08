@@ -1,0 +1,6 @@
+/Users/akshatjiwrajka/programming/lock-free-spsc/build-tsan/CMakeFiles/test_ring_buffer.dir
+/Users/akshatjiwrajka/programming/lock-free-spsc/build-tsan/CMakeFiles/producer.dir
+/Users/akshatjiwrajka/programming/lock-free-spsc/build-tsan/CMakeFiles/consumer.dir
+/Users/akshatjiwrajka/programming/lock-free-spsc/build-tsan/CMakeFiles/benchmark.dir
+/Users/akshatjiwrajka/programming/lock-free-spsc/build-tsan/CMakeFiles/edit_cache.dir
+/Users/akshatjiwrajka/programming/lock-free-spsc/build-tsan/CMakeFiles/rebuild_cache.dir

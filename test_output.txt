@@ -1,0 +1,19 @@
+================================================
+  Lock-Free SPSC Ring Buffer — Unit Tests
+================================================
+
+  [T01] Basic push and pop ... PASS
+  [T02] FIFO ordering (8 elements) ... PASS
+  [T03] Empty buffer detection ... PASS
+  [T04] Full buffer detection ... PASS
+  [T05] try_push returns false when full (no data loss) ... PASS
+  [T06] try_pop returns false when empty ... PASS
+  [T07] Wraparound (interleaved push/pop over 3x capacity) ... PASS
+  [T08] Fill → drain → refill (5 cycles) ... PASS
+  [T09] size() consistency through push/pop sequence ... PASS
+  [T10] Two-thread SPSC correctness (1M messages, sequence check) ... PASS
+  [T11] MarketEvent round-trip (struct fields preserved) ... PASS
+
+================================================
+  Results: 11 / 11 tests passed
+================================================

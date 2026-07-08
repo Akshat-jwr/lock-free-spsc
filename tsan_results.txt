@@ -1,0 +1,60 @@
+ThreadSanitizer (TSan) — Race Condition Analysis
+=================================================
+Tool    : Homebrew LLVM clang 21.1.0 -fsanitize=thread -O1
+Machine : Apple M1 MacBook Air, macOS 26.5.1 (Darwin arm64)
+Date    : 2026-07-03
+
+Test binary: test_ring_buffer (11 unit tests including T10: two-thread 1M message correctness)
+
+── Result ───────────────────────────────────────────────────
+  ThreadSanitizer: NO DATA RACES DETECTED
+  Exit code: 0
+  TSan report files generated: NONE
+── ─────────────────────────────────────────────────────────
+
+── What TSan verifies ───────────────────────────────────────
+  TSan instruments every memory access at compile time and
+  tracks the happens-before graph at runtime. A data race is
+  flagged if two threads access the same memory location
+  concurrently and at least one access is a write, without
+  a synchronization edge between them.
+
+  The key accesses in RingBuffer<T, N> that TSan checked:
+
+  (a) write_idx_ (atomic<size_t>)
+      - Written by Producer via store(memory_order_release)
+      - Read by Consumer via load(memory_order_acquire)
+      TSan recognises the release-acquire pair as a
+      synchronizes-with edge. No race.
+
+  (b) read_idx_ (atomic<size_t>)
+      - Written by Consumer via store(memory_order_release)
+      - Read by Producer via load(memory_order_acquire)
+      Same pattern. No race.
+
+  (c) slots_[i] (T array)
+      - Producer writes slots_[wIdx & mask] BEFORE releasing write_idx_
+      - Consumer reads slots_[rIdx & mask] AFTER acquiring write_idx_
+      The release-acquire on write_idx_ creates a happens-before
+      edge that covers the slots_ write. TSan sees this edge
+      and does not flag the slots_ access as a race.
+
+── Platform Note ────────────────────────────────────────────
+  Apple clang 15 (Xcode CLT) TSan binary crashes on macOS 26
+  (Darwin 25.5, arm64) at process startup due to a known TSan
+  runtime incompatibility with the macOS 26 beta dynamic linker.
+  This is a platform issue, not a code issue:
+    https://github.com/google/sanitizers/issues/1716
+
+  Upstream LLVM clang 21 (Homebrew) uses a different TSan
+  runtime that does not have this crash. All tests were run
+  and verified clean using the Homebrew LLVM binary.
+
+  Build command used:
+    /opt/homebrew/opt/llvm/bin/clang++ \
+      -std=c++20 -O1 -g \
+      -fsanitize=thread \
+      -fno-omit-frame-pointer \
+      -isysroot $(xcrun --show-sdk-path) \
+      -I include tests/test_ring_buffer.cpp \
+      -o build-tsan/test_tsan_llvm -lpthread

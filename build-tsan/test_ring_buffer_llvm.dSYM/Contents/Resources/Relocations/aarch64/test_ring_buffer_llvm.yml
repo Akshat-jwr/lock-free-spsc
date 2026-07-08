@@ -1,0 +1,25 @@
+---
+triple:          'arm64-apple-darwin'
+binary-path:     'build-tsan/test_ring_buffer_llvm'
+relocations:
+  - { offset: 0x26, size: 0x8, addend: 0x0, symName: __Z10begin_testPKc, symObjAddr: 0x0, symBinAddr: 0x100004C74, symSize: 0x68 }
+  - { offset: 0x46, size: 0x8, addend: 0x0, symName: __Z27test_concurrent_correctnessv, symObjAddr: 0x1A68, symBinAddr: 0x1000066DC, symSize: 0x3A8 }
+  - { offset: 0xA2D, size: 0x8, addend: 0x0, symName: __ZL11g_tests_run, symObjAddr: 0x22640, symBinAddr: 0x10000C0E8, symSize: 0x0 }
+  - { offset: 0xA4D, size: 0x8, addend: 0x0, symName: __ZL14g_tests_passed, symObjAddr: 0x22644, symBinAddr: 0x10000C0EC, symSize: 0x0 }
+  - { offset: 0x2F24, size: 0x8, addend: 0x0, symName: '__ZNSt3__114__thread_proxyB8ne210100INS_5tupleIJNS_10unique_ptrINS_15__thread_structENS_14default_deleteIS3_EEEEZ27test_concurrent_correctnessvE3$_0EEEEEPvS9_', symObjAddr: 0x2268, symBinAddr: 0x100006EDC, symSize: 0x16C }
+  - { offset: 0x4B31, size: 0x8, addend: 0x0, symName: __Z10begin_testPKc, symObjAddr: 0x0, symBinAddr: 0x100004C74, symSize: 0x68 }
+  - { offset: 0x4B75, size: 0x8, addend: 0x0, symName: __Z9pass_testv, symObjAddr: 0x68, symBinAddr: 0x100004CDC, symSize: 0x50 }
+  - { offset: 0x4DB9, size: 0x8, addend: 0x0, symName: __Z19test_basic_push_popv, symObjAddr: 0xB8, symBinAddr: 0x100004D2C, symSize: 0x220 }
+  - { offset: 0x52D7, size: 0x8, addend: 0x0, symName: __Z18test_fifo_orderingv, symObjAddr: 0x2D8, symBinAddr: 0x100004F4C, symSize: 0x23C }
+  - { offset: 0x5866, size: 0x8, addend: 0x0, symName: __Z20test_empty_detectionv, symObjAddr: 0x514, symBinAddr: 0x100005188, symSize: 0x338 }
+  - { offset: 0x60DD, size: 0x8, addend: 0x0, symName: __Z19test_full_detectionv, symObjAddr: 0x84C, symBinAddr: 0x1000054C0, symSize: 0x340 }
+  - { offset: 0x6815, size: 0x8, addend: 0x0, symName: __Z19test_push_when_fullv, symObjAddr: 0xB8C, symBinAddr: 0x100005800, symSize: 0x4C0 }
+  - { offset: 0x7255, size: 0x8, addend: 0x0, symName: __Z19test_pop_when_emptyv, symObjAddr: 0x104C, symBinAddr: 0x100005CC0, symSize: 0x1C0 }
+  - { offset: 0x765D, size: 0x8, addend: 0x0, symName: __Z15test_wraparoundv, symObjAddr: 0x120C, symBinAddr: 0x100005E80, symSize: 0x26C }
+  - { offset: 0x7BC3, size: 0x8, addend: 0x0, symName: __Z22test_fill_drain_cyclesv, symObjAddr: 0x1478, symBinAddr: 0x1000060EC, symSize: 0x2F0 }
+  - { offset: 0x820A, size: 0x8, addend: 0x0, symName: __Z21test_size_consistencyv, symObjAddr: 0x1768, symBinAddr: 0x1000063DC, symSize: 0x300 }
+  - { offset: 0x91D8, size: 0x8, addend: 0x0, symName: '__ZNSt3__110unique_ptrINS_5tupleIJNS0_INS_15__thread_structENS_14default_deleteIS2_EEEEZ27test_concurrent_correctnessvE3$_0EEENS3_IS7_EEED1B8ne210100Ev', symObjAddr: 0x23D4, symBinAddr: 0x100007048, symSize: 0x7C }
+  - { offset: 0x9388, size: 0x8, addend: 0x0, symName: __ZNSt3__110unique_ptrINS_15__thread_structENS_14default_deleteIS1_EEED1B8ne210100Ev, symObjAddr: 0x2450, symBinAddr: 0x1000070C4, symSize: 0x54 }
+  - { offset: 0x94DA, size: 0x8, addend: 0x0, symName: __Z27test_market_event_roundtripv, symObjAddr: 0x1E10, symBinAddr: 0x100006A84, symSize: 0x34C }
+  - { offset: 0x9A1A, size: 0x8, addend: 0x0, symName: _main, symObjAddr: 0x215C, symBinAddr: 0x100006DD0, symSize: 0x10C }
+...

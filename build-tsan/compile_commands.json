@@ -1,0 +1,26 @@
+[
+{
+  "directory": "/Users/akshatjiwrajka/programming/lock-free-spsc/build-tsan",
+  "command": "/Library/Developer/CommandLineTools/usr/bin/c++  -I/Users/akshatjiwrajka/programming/lock-free-spsc/include -O1 -g -fsanitize=thread -fno-omit-frame-pointer -O0 -g -fsanitize=thread -fno-omit-frame-pointer -std=gnu++20 -arch arm64 -isysroot /Library/Developer/CommandLineTools/SDKs/MacOSX14.2.sdk -o CMakeFiles/test_ring_buffer.dir/tests/test_ring_buffer.cpp.o -c /Users/akshatjiwrajka/programming/lock-free-spsc/tests/test_ring_buffer.cpp",
+  "file": "/Users/akshatjiwrajka/programming/lock-free-spsc/tests/test_ring_buffer.cpp",
+  "output": "CMakeFiles/test_ring_buffer.dir/tests/test_ring_buffer.cpp.o"
+},
+{
+  "directory": "/Users/akshatjiwrajka/programming/lock-free-spsc/build-tsan",
+  "command": "/Library/Developer/CommandLineTools/usr/bin/c++  -I/Users/akshatjiwrajka/programming/lock-free-spsc/include -O1 -g -fsanitize=thread -fno-omit-frame-pointer -O0 -g -fsanitize=thread -fno-omit-frame-pointer -std=gnu++20 -arch arm64 -isysroot /Library/Developer/CommandLineTools/SDKs/MacOSX14.2.sdk -o CMakeFiles/producer.dir/src/producer.cpp.o -c /Users/akshatjiwrajka/programming/lock-free-spsc/src/producer.cpp",
+  "file": "/Users/akshatjiwrajka/programming/lock-free-spsc/src/producer.cpp",
+  "output": "CMakeFiles/producer.dir/src/producer.cpp.o"
+},
+{
+  "directory": "/Users/akshatjiwrajka/programming/lock-free-spsc/build-tsan",
+  "command": "/Library/Developer/CommandLineTools/usr/bin/c++  -I/Users/akshatjiwrajka/programming/lock-free-spsc/include -O1 -g -fsanitize=thread -fno-omit-frame-pointer -O0 -g -fsanitize=thread -fno-omit-frame-pointer -std=gnu++20 -arch arm64 -isysroot /Library/Developer/CommandLineTools/SDKs/MacOSX14.2.sdk -o CMakeFiles/consumer.dir/src/consumer.cpp.o -c /Users/akshatjiwrajka/programming/lock-free-spsc/src/consumer.cpp",
+  "file": "/Users/akshatjiwrajka/programming/lock-free-spsc/src/consumer.cpp",
+  "output": "CMakeFiles/consumer.dir/src/consumer.cpp.o"
+},
+{
+  "directory": "/Users/akshatjiwrajka/programming/lock-free-spsc/build-tsan",
+  "command": "/Library/Developer/CommandLineTools/usr/bin/c++  -I/Users/akshatjiwrajka/programming/lock-free-spsc/include -O1 -g -fsanitize=thread -fno-omit-frame-pointer -O0 -g -fsanitize=thread -fno-omit-frame-pointer -std=gnu++20 -arch arm64 -isysroot /Library/Developer/CommandLineTools/SDKs/MacOSX14.2.sdk -o CMakeFiles/benchmark.dir/bench/benchmark.cpp.o -c /Users/akshatjiwrajka/programming/lock-free-spsc/bench/benchmark.cpp",
+  "file": "/Users/akshatjiwrajka/programming/lock-free-spsc/bench/benchmark.cpp",
+  "output": "CMakeFiles/benchmark.dir/bench/benchmark.cpp.o"
+}
+]
