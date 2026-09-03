@@ -12,15 +12,23 @@
  *   in-process version removes that noise and gives cleaner numbers.
  *   The ring buffer is identical — only the shared memory wrapper differs.
  *
+ * Thread pinning:
+ *   For reproducible numbers, the consumer (main thread) is pinned to core 1
+ *   and the producer thread to core 0 before any timing begins.
+ *   On Linux: pthread_setaffinity_np (hard pin — OS cannot migrate the thread).
+ *   On macOS: thread_policy_set THREAD_AFFINITY_POLICY (best-effort hint —
+ *   encourages different physical cores, but is advisory not mandatory).
+ *   Production deployments combine pinning with isolcpus + SCHED_FIFO.
+ *
  * What we benchmark:
- *   [BENCH 1] Baseline throughput: 10M messages, default settings
- *   [BENCH 2] Effect of buffer capacity on throughput (256, 1024, 4096, 16384)
- *   [BENCH 3] Latency distribution (p50/p95/p99/p99.9)
+ *   [BENCH 1] Effect of buffer capacity on throughput (256, 1024, 4096, 16384)
+ *   [BENCH 2] Sustained latency test (50M messages, 4096 slots)
  */
 
 #include "ring_buffer.hpp"
 #include "market_event.hpp"
 #include "cpu_hints.hpp"
+#include "cpu_affinity.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -49,12 +57,11 @@ static void print_separator() {
 // Core benchmark runner
 // ─────────────────────────────────────────────────────────────────────────────
 /**
- * Runs the producer thread, runs the consumer on the calling thread,
- * then reports throughput and latency percentiles.
+ * Runs the producer thread (pinned to core 0), runs the consumer on the
+ * calling thread (pinned to core 1), then reports throughput and latency.
  *
- * @param ring          The ring buffer to use (stack-allocated)
- * @param num_messages  How many messages to pass
  * @param label         Display label for this run
+ * @param num_messages  How many messages to pass
  */
 template <size_t Capacity>
 void run_benchmark(const char* label, uint64_t num_messages) {
@@ -66,6 +73,9 @@ void run_benchmark(const char* label, uint64_t num_messages) {
 
     // ── Producer thread ────────────────────────────────────────────────────
     std::thread producer([&]() {
+        // Pin producer to core 0 (different physical core from consumer)
+        (void)pin_thread_to_core(0);
+
         // Wait for consumer to signal it's ready (avoids timing the startup)
         while (!ready.load(std::memory_order_acquire)) {
             cpu_pause();
@@ -79,7 +89,8 @@ void run_benchmark(const char* label, uint64_t num_messages) {
         }
     });
 
-    // ── Consumer (runs on calling thread) ─────────────────────────────────
+    // ── Consumer (runs on calling thread, pinned to core 1) ───────────────
+    (void)pin_thread_to_core(1);
     ready.store(true, std::memory_order_release);
 
     const auto t_start = std::chrono::high_resolution_clock::now();
@@ -149,9 +160,28 @@ int main() {
     std::printf("  Lock-Free SPSC Ring Buffer — Throughput Benchmark\n");
     std::printf("═══════════════════════════════════════════════════════\n");
     std::printf("  Message type : MarketEvent (%zu bytes, cache-line sized)\n", sizeof(MarketEvent));
-    std::printf("  Memory order : acquire-release (optimized)\n");
+    std::printf("  Memory order : acquire-release (minimum sufficient)\n");
     std::printf("  Padding      : alignas(64) on both indices (no false sharing)\n");
     std::printf("  Compiler opt : -O3 -march=native\n");
+
+    // Report pinning capability
+    {
+#if defined(__linux__)
+        std::printf("  Thread pin   : Linux sched_setaffinity (hard pin)\n");
+#elif defined(__APPLE__)
+        std::printf("  Thread pin   : macOS THREAD_AFFINITY_POLICY (best-effort, advisory)\n");
+        std::printf("                 NOTE: macOS does not support hard core pinning.\n");
+        std::printf("                 For production-representative numbers, run on Linux\n");
+        std::printf("                 with isolcpus + SCHED_FIFO.\n");
+#else
+        std::printf("  Thread pin   : unsupported platform\n");
+#endif
+    }
+
+    std::printf("\n  Pinning consumer (main) to core 1...\n");
+    bool consumer_pinned = pin_thread_to_core(1);
+    std::printf("  Consumer pin : %s\n", consumer_pinned ? "✓ ok" : "✗ failed (OS may migrate thread)");
+
     std::printf("\n  Warming up CPU caches...\n");
 
     // Warmup: one small run to prime the caches and branch predictors
@@ -170,8 +200,12 @@ int main() {
 
     std::printf("\n═══════════════════════════════════════════════════════\n");
     std::printf("  Benchmark complete.\n");
-    std::printf("  Note: For IPC benchmark (2 separate processes),\n");
-    std::printf("  run ./producer in Terminal 1 and ./consumer in Terminal 2.\n");
+    std::printf("  Note: Latency figures reflect in-process measurement\n");
+    std::printf("  (producer + consumer as two threads, same process).\n");
+    std::printf("  IPC latency (two separate processes via shm_open/mmap)\n");
+    std::printf("  is verified separately via ./producer + ./consumer.\n");
+    std::printf("  In-process and IPC numbers are NOT directly comparable:\n");
+    std::printf("  they differ in queue depth, scheduling, and workload pattern.\n");
     std::printf("═══════════════════════════════════════════════════════\n\n");
 
     return 0;

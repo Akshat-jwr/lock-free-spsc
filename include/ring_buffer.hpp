@@ -45,6 +45,40 @@
  *   release." This is the exact guarantee a mutex provides — without any
  *   kernel involvement or system call.
  *
+ * ─── ARM64 vs x86 ISA — WHAT ACQUIRE/RELEASE ACTUALLY COMPILES TO ─────────
+ *
+ *   C++ memory_order is an abstract model. The actual cost depends entirely
+ *   on the ISA's hardware memory model:
+ *
+ *   ┌─────────────────────┬──────────────────────────────┬──────────────────────────────┐
+ *   │ C++ operation       │ x86-64 (TSO)                 │ ARM64 (weaker model)         │
+ *   ├─────────────────────┼──────────────────────────────┼──────────────────────────────┤
+ *   │ acquire load        │ plain MOV (free — TSO        │ LDAR (Load-Acquire) — real   │
+ *   │                     │ guarantees loads don't pass  │ hardware barrier; prevents   │
+ *   │                     │ prior loads/stores)          │ reordering with later loads) │
+ *   ├─────────────────────┼──────────────────────────────┼──────────────────────────────┤
+ *   │ release store       │ plain MOV + compiler fence   │ STLR (Store-Release) — real  │
+ *   │                     │ (TSO guarantees stores are   │ hardware barrier; prevents   │
+ *   │                     │ observed in program order)   │ reordering with earlier      │
+ *   │                     │                              │ stores)                      │
+ *   ├─────────────────────┼──────────────────────────────┼──────────────────────────────┤
+ *   │ seq_cst fence       │ MFENCE (expensive)           │ DMB ISH (expensive)          │
+ *   └─────────────────────┴──────────────────────────────┴──────────────────────────────┘
+ *
+ *   Key implication: on x86, acquire-release atomics are ZERO COST at runtime
+ *   (handled entirely by the TSO hardware). On ARM64, LDAR/STLR carry a real
+ *   barrier cost (~2–5 cycles each). The benchmark on Apple M1 INCLUDES this
+ *   ARM64 barrier overhead — the same code on x86 would be faster still.
+ *
+ *   We deliberately avoid memory_order_seq_cst (which would emit MFENCE on
+ *   x86 and DMB ISH on ARM64 — far more expensive) by using the minimal
+ *   sufficient ordering: acquire on loads that observe another thread's index,
+ *   release on stores that publish an updated index.
+ *
+ *   This code is fully portable: the abstraction is correct on all conforming
+ *   C++20 implementations regardless of ISA. The ISA column above is an
+ *   implementation detail, not a portability concern.
+ *
  * ─── CACHE LINE ISOLATION (defeating False Sharing) ──────────────────────────
  *   A CPU cache line is 64 bytes. If write_idx_ and read_idx_ sit on the
  *   same cache line, every time Core 0 (Producer) updates write_idx_, the
@@ -56,6 +90,40 @@
  *   Now Core 0 and Core 1 own entirely separate cache lines with no
  *   interference. The explicit char padding arrays make this layout visible
  *   in sizeof() inspections and static_asserts.
+ * --- WHY NOT volatile? -------------------------------------------------------
+ *   A common misconception: "use volatile for inter-thread communication."
+ *   volatile only prevents the COMPILER from caching a value in a register.
+ *   It gives ZERO hardware ordering guarantees. On ARM64, without LDAR/STLR,
+ *   the CPU itself can freely reorder loads and stores across cores. Two threads
+ *   communicating via volatile would see each other's writes in arbitrary order.
+ *
+ *   std::atomic with the appropriate memory_order is the correct tool:
+ *     - Ordering guarantee at the C++ abstract machine level.
+ *     - Compiler translates to the correct ISA barrier (LDAR/STLR on ARM64;
+ *       plain MOV on x86 TSO; volatile would emit neither).
+ *   volatile is for memory-mapped I/O device registers — not for IPC/ITC.
+ *
+ * --- INDEX TYPE: why size_t, and is overflow safe? ---------------------------
+ *   Indices are size_t (platform pointer width: 64-bit on x86-64 and ARM64).
+ *   On all relevant HFT targets (64-bit Linux servers, Apple Silicon),
+ *   size_t == uint64_t.
+ *
+ *   Overflow at 20M messages/sec: 2^64 / 20,000,000 ~= 29,000 years. Safe.
+ *
+ *   On a 32-bit build: indices wrap at 2^32. The subtraction
+ *   (write_idx_ - read_idx_) is still correct under two's-complement
+ *   wraparound as long as occupancy <= Capacity (the full check ensures this).
+ *   For strict portability, use uint64_t explicitly.
+ *
+ * --- CACHE LINE SIZE: why 64, not std::hardware_destructive_interference_size?
+ *   C++17 introduced std::hardware_destructive_interference_size for portability.
+ *   We use the literal 64 because:
+ *     1. All x86-64 and ARM64 hardware uses 64-byte cache lines.
+ *     2. Apple clang raises -Wgnu-static-assert if the constant is used in
+ *        static_assert (it is not constexpr in all implementations).
+ *     3. Hardcoding 64 with explicit static_asserts is the established pattern
+ *        in production code (Folly, LMAX Disruptor, Linux kernel).
+ *   For IBM POWER (128-byte cache lines), change kCacheLineBytes to 128.
  */
 
 #include <atomic>

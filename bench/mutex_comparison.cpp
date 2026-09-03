@@ -23,6 +23,7 @@
 #include "ring_buffer.hpp"
 #include "market_event.hpp"
 #include "cpu_hints.hpp"
+#include "cpu_affinity.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -101,6 +102,7 @@ BenchResult bench_lockfree_spsc(uint64_t N) {
 
     std::atomic<bool> ready{false};
     std::thread producer([&]() {
+        (void)pin_thread_to_core(0);  // producer: core 0
         while (!ready.load(std::memory_order_acquire)) cpu_pause();
         for (uint64_t i = 0; i < N; ++i) {
             MarketEvent ev = MarketEvent::make(i, now_ns());
@@ -108,6 +110,7 @@ BenchResult bench_lockfree_spsc(uint64_t N) {
         }
     });
 
+    (void)pin_thread_to_core(1);  // consumer: core 1
     ready.store(true, std::memory_order_release);
     const auto t0 = std::chrono::high_resolution_clock::now();
 
@@ -141,6 +144,7 @@ BenchResult bench_mutex_queue(uint64_t N) {
     std::atomic<bool> done{false};
 
     std::thread producer([&]() {
+        (void)pin_thread_to_core(0);
         while (!ready.load(std::memory_order_acquire)) cpu_pause();
         for (uint64_t i = 0; i < N; ++i) {
             MarketEvent ev = MarketEvent::make(i, now_ns());
@@ -150,6 +154,7 @@ BenchResult bench_mutex_queue(uint64_t N) {
         done.store(true, std::memory_order_release);
     });
 
+    (void)pin_thread_to_core(1);
     ready.store(true, std::memory_order_release);
     const auto t0 = std::chrono::high_resolution_clock::now();
 
@@ -186,6 +191,7 @@ BenchResult bench_condvar_queue(uint64_t N) {
     std::atomic<bool> all_sent{false};
 
     std::thread producer([&]() {
+        (void)pin_thread_to_core(0);
         for (uint64_t i = 0; i < N; ++i) {
             MarketEvent ev = MarketEvent::make(i, now_ns());
             {
@@ -198,6 +204,7 @@ BenchResult bench_condvar_queue(uint64_t N) {
         cv.notify_all();
     });
 
+    (void)pin_thread_to_core(1);
     const auto t0 = std::chrono::high_resolution_clock::now();
 
     uint64_t recv = 0; uint64_t expected = 0; bool ok = true;
@@ -255,6 +262,7 @@ BenchResult bench_mutex_ring(uint64_t N) {
 
     std::atomic<bool> ready{false};
     std::thread producer([&]() {
+        (void)pin_thread_to_core(0);
         while (!ready.load(std::memory_order_acquire)) cpu_pause();
         for (uint64_t i = 0; i < N; ++i) {
             MarketEvent ev = MarketEvent::make(i, now_ns());
@@ -262,6 +270,7 @@ BenchResult bench_mutex_ring(uint64_t N) {
         }
     });
 
+    (void)pin_thread_to_core(1);
     ready.store(true, std::memory_order_release);
     const auto t0 = std::chrono::high_resolution_clock::now();
 
